@@ -47,3 +47,4 @@ Tables are created at startup.
 ## AI usage log
 - 24 Dec: Claude wrote the server skeleton and error handling.
 - 26 Dec: Claude wrote the rest of the backend, tests, simulator and documents.
+"# tomato-live" 
