@@ -1,0 +1,1 @@
+{"framework":null,"installCommand":"echo skip","buildCommand":"mkdir -p out && touch out/robots.txt","outputDirectory":"out","rewrites":[{"source":"/(.*)","destination":"https://tomato-live-un68.onrender.com/$1"}]} 
