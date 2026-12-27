@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato Live - order dispatch demo</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,Segoe UI,sans-serif;background:#f6f7fb;color:#16203a;line-height:1.5}
+header{background:#121a2f;color:#fff;padding:32px 20px}
+.wrap{max-width:1000px;margin:0 auto}
+h1{font-size:2rem} h1 span{color:#ff5a47}
+header p{color:#b9c2d8;max-width:560px}
+.btn{display:inline-block;margin:16px 10px 0 0;padding:11px 22px;border-radius:8px;border:0;font-size:1rem;font-weight:600;cursor:pointer;text-decoration:none;background:#ff5a47;color:#fff}
+.btn.alt{background:#2a3655}
+.btn:disabled{opacity:.6;cursor:wait}
+main{padding:24px 20px}
+.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:18px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid #e3e7f0;border-radius:12px;padding:18px}
+h2{font-size:1.05rem;margin-bottom:10px}
+svg{width:100%;height:auto;background:#eef2f8;border-radius:8px}
+.stats{display:flex;gap:24px;margin-top:12px;flex-wrap:wrap}
+.stats small{display:block;color:#6b7590} .stats b{font-size:1.2rem}
+ol{list-style:none}
+li{padding:6px 0;border-bottom:1px solid #eef0f6;color:#9aa2b8}
+li.done{color:#16203a} li.done::before{content:"\2713  ";color:#1a9b5b;font-weight:700}
+#answer{margin-top:12px;background:#fff6e5;border-radius:8px;padding:12px;display:none}
+#error{color:#c0271a;margin-top:10px}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:18px}
+.features p{font-size:.92rem;color:#56607a}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Tomato <span>Live</span></h1>
+  <p>Order dispatch and live tracking backend. Press the button to watch a real order go from placed to delivered through the API.</p>
+  <button class="btn" id="run">Run live demo</button>
+  <a class="btn alt" href="/docs">API docs</a>
+</div></header>
+<main class="wrap">
+  <div class="grid">
+    <section class="card">
+      <h2>Live tracking</h2>
+      <svg viewBox="0 0 400 260" role="img" aria-label="Map with restaurant, customer and rider">
+        <path d="M80 190 L320 70" stroke="#aab4ca" stroke-width="3" stroke-dasharray="7 7" fill="none"/>
+        <circle cx="80" cy="190" r="12" fill="#ff5a47"/><text x="80" y="232" text-anchor="middle" font-size="13">Restaurant</text>
+        <circle cx="320" cy="70" r="12" fill="#1a9b5b"/><text x="320" y="48" text-anchor="middle" font-size="13">Customer</text>
+        <g id="rider" style="display:none;transition:transform .7s linear">
+          <circle r="10" fill="#121a2f"/><text y="24" text-anchor="middle" font-size="12">Rider</text>
+        </g>
+      </svg>
+      <div class="stats">
+        <div><small>Status</small><b id="status">-</b></div>
+        <div><small>ETA</small><b id="eta">-</b></div>
+      </div>
+      <div id="answer"></div>
+    </section>
+    <section class="card">
+      <h2>What is happening</h2>
+      <ol>
+        <li>Create customer, restaurant and rider</li>
+        <li>Rider shares location</li>
+        <li>Customer places order</li>
+        <li>Signed payment webhook</li>
+        <li>Restaurant accepts, food ready</li>
+        <li>Rider gets offer and accepts</li>
+        <li>Food picked up</li>
+        <li>Order delivered</li>
+        <li>Ask support "where is my order?"</li>
+      </ol>
+      <div id="error" role="alert"></div>
+    </section>
+  </div>
+  <div class="features">
+    <div class="card"><h2>Safe dispatch</h2><p>Row locks stop one order going to two riders or a rider going over capacity.</p></div>
+    <div class="card"><h2>30 second offers</h2><p>If a rider does not accept, the order moves to the next nearest rider.</p></div>
+    <div class="card"><h2>Signed payments</h2><p>HMAC check, and repeated events are processed only once.</p></div>
+    <div class="card"><h2>Grounded support</h2><p>Answers come from real order data, never an invented status.</p></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const steps = [...document.querySelectorAll('li')];
+const done = (i) => steps[i].classList.add('done');
+
+async function call(path, token, body, headers) {
+  const r = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }), ...headers },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error ? data.error.message : 'Request failed');
+  return data;
+}
+
+// Demo only: the test webhook secret is the public one from the problem statement.
+async function sign(raw) {
+  const t = Math.floor(Date.now() / 1000);
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode('whsec_aiopen_r2_test'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(t + '.' + raw));
+  return 't=' + t + ',v1=' + [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function run() {
+  $('run').disabled = true;
+  $('error').textContent = '';
+  $('answer').style.display = 'none';
+  $('rider').style.display = 'none';
+  steps.forEach((s) => s.classList.remove('done'));
+  let stream;
+  try {
+    // A random spot, so riders from other demos are not nearby.
+    const shop = { lat: 10 + Math.random() * 15, lng: 74 + Math.random() * 10 };
+    const home = { lat: shop.lat + 0.012, lng: shop.lng + 0.02 };
+    const start = { lat: shop.lat + 0.006, lng: shop.lng - 0.008 };
+    // Turn a real position into a point on the drawing.
+    const show = (p) => {
+      const x = 80 + ((p.lng - shop.lng) / 0.02) * 240;
+      const y = 190 - ((p.lat - shop.lat) / 0.012) * 120;
+      $('rider').style.display = '';
+      $('rider').style.transform = 'translate(' + x + 'px,' + y + 'px)';
+    };
+
+    const a = await call('/api/eval/actors', null, { riders: 1, restaurants: 1, customers: 1, near: shop, rider_capacity: 2 });
+    const [rider, restaurant, customer] = [a.riders[0], a.restaurants[0], a.customers[0]];
+    done(0);
+    const ping = (p) => call('/api/riders/' + rider.id + '/location', rider.token, p);
+    await ping(start); done(1);
+
+    const order = await call('/api/orders', customer.token,
+      { restaurant_id: restaurant.id, items: [{ name: 'Paneer roll', qty: 2, price: 120 }], drop: home },
+      { 'Idempotency-Key': crypto.randomUUID() });
+    done(2);
+
+    stream = new EventSource('/api/orders/' + order.id + '/track?token=' + customer.token);
+    stream.addEventListener('update', (e) => {
+      const d = JSON.parse(e.data);
+      $('status').textContent = d.status;
+      $('eta').textContent = d.eta_minutes === null ? '-' : d.eta_minutes + ' min';
+      if (d.rider) show(d.rider);
+    });
+    await sleep(800);
+
+    const raw = JSON.stringify({ id: crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: order.id, amount: order.total } });
+    await call('/api/payments/webhook', null, raw, { 'X-Signature': await sign(raw) });
+    done(3);
+
+    const move = (status, token) => call('/api/orders/' + order.id + '/status', token, { status });
+    await move('ACCEPTED', restaurant.token); await sleep(900);
+    await move('READY', restaurant.token); done(4);
+
+    let offer;
+    for (let i = 0; i < 20 && !offer; i++) {
+      await sleep(600);
+      offer = (await call('/api/riders/' + rider.id + '/offers', rider.token)).offers[0];
+    }
+    if (!offer) throw new Error('No offer arrived. Please try again.');
+    await call('/api/riders/' + rider.id + '/offers/' + offer.offer_id + '/accept', rider.token, {});
+    done(5);
+
+    const ride = async (from, to) => {
+      for (let i = 1; i <= 6; i++) {
+        await ping({ lat: from.lat + ((to.lat - from.lat) * i) / 6, lng: from.lng + ((to.lng - from.lng) * i) / 6 });
+        await sleep(800);
+      }
+    };
+    await ride(start, shop);
+    await move('PICKED_UP', rider.token); done(6);
+    await ride(shop, home);
+    await move('DELIVERED', rider.token); done(7);
+
+    const reply = await call('/api/support/ask', customer.token, { question: 'where is my order?', order_id: order.id });
+    $('answer').textContent = 'Support: ' + reply.answer;
+    $('answer').style.display = 'block';
+    done(8);
+    await sleep(800);
+  } catch (e) {
+    $('error').textContent = e.message;
+  } finally {
+    if (stream) stream.close();
+    $('run').disabled = false;
+    $('run').textContent = 'Run again';
+  }
+}
+$('run').addEventListener('click', run);
+</script>
+</body>
+</html>
